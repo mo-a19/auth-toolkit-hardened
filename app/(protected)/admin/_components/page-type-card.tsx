@@ -3,7 +3,7 @@ import { UserRole } from "@prisma/client";
 
 type PageTypeCardProps = {
   title: string;
-  role: UserRole;
+  role?: UserRole;
 };
 
 const PageTypeCard = ({ title, role }: PageTypeCardProps) => {

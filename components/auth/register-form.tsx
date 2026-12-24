@@ -23,9 +23,10 @@ import { PasswordInput } from "../password-input";
 import { Button } from "../ui/button";
 import FormError from "../form-error";
 import FormSuccess from "../form-success";
+import type { OAuthProvider } from "@/lib/oauth";
 import { register } from "@/actions/register";
 
-const RegisterForm = () => {
+const RegisterForm = ({ providers }: { providers?: OAuthProvider[] }) => {
   const isClient = useIsClient();
 
   const [error, setError] = useState<string>("");
@@ -44,16 +45,19 @@ const RegisterForm = () => {
   });
 
   const onSubmit = (values: z.infer<typeof RegisterSchema>) => {
-    startTransition(() => {
-      register(values).then((data) => {
-        if (data.success) setSuccess(data.success);
-        if (data?.error) setError(data.error);
-      });
-    });
-
-    form.reset();
-    setSuccess("");
     setError("");
+    setSuccess("");
+    startTransition(async () => {
+      try {
+        const data = await register(values);
+        setError(data.error ?? "");
+        setSuccess(data.success ?? "");
+        // After a mistake the text stays in the form.
+        if (data.success) form.reset();
+      } catch {
+        setError("Something went wrong. Please try again.");
+      }
+    });
   };
 
   if (!isClient) return <Spinner />;
@@ -63,7 +67,7 @@ const RegisterForm = () => {
       headerLabel="Register an account to get started!"
       backButtonLabel="Have an account already?"
       backButtonHref="/auth/login"
-      showSocial
+      providers={providers}
     >
       <Form {...form}>
         <form

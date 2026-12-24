@@ -37,12 +37,16 @@ const ResetPasswordForm = () => {
   const onSubmit = (values: z.infer<typeof ResetSchema>) => {
     setError("");
     setSuccess("");
-
-    startTransition(() => {
-      reset(values).then((data) => {
-        setError(data?.error);
-        setSuccess(data?.success);
-      });
+    startTransition(async () => {
+      try {
+        const data = await reset(values);
+        setError(data.error ?? "");
+        setSuccess(data.success ?? "");
+        // After a mistake the text stays in the form.
+        if (data.success) form.reset();
+      } catch {
+        setError("Something went wrong. Please try again.");
+      }
     });
   };
 

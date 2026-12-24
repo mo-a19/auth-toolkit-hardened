@@ -39,16 +39,19 @@ const NewPasswordForm = () => {
   });
 
   const onSubmit = (values: z.infer<typeof NewPasswordSchema>) => {
-    startTransition(() => {
-      newPassword(values, token).then((data) => {
-        setError(data?.error);
-        setSuccess(data?.success);
-      });
-    });
-
-    form.reset();
-    setSuccess("");
     setError("");
+    setSuccess("");
+    startTransition(async () => {
+      try {
+        const data = await newPassword(values, token);
+        setError(data.error ?? "");
+        setSuccess(data.success ?? "");
+        // After a mistake the text stays in the form.
+        if (data.success) form.reset();
+      } catch {
+        setError("Something went wrong. Please try again.");
+      }
+    });
   };
 
   return (

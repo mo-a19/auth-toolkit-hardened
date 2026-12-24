@@ -4,13 +4,14 @@ import { Card, CardContent, CardHeader, CardFooter } from "../ui/card";
 import BackButton from "./back-button";
 import Header from "./header";
 import Social from "./social";
+import type { OAuthProvider } from "@/lib/oauth";
 
 type CardWrapperProps = {
   children: React.ReactNode;
   headerLabel: string;
   backButtonLabel: string;
   backButtonHref: string;
-  showSocial?: boolean;
+  providers?: OAuthProvider[];
 };
 
 const CardWrapper = ({
@@ -18,17 +19,17 @@ const CardWrapper = ({
   backButtonHref,
   backButtonLabel,
   headerLabel,
-  showSocial,
+  providers = [],
 }: CardWrapperProps) => {
   return (
-    <Card className="w-[400px] shadow-md">
+    <Card className="w-full max-w-[400px] shadow-md">
       <CardHeader>
         <Header label={headerLabel} />
       </CardHeader>
       <CardContent>{children}</CardContent>
-      {showSocial && (
+      {providers.length > 0 && (
         <CardFooter>
-          <Social />
+          <Social providers={providers} />
         </CardFooter>
       )}
       <CardFooter>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useSearchParams } from "next/navigation";
+import { unstable_rethrow, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -24,26 +24,32 @@ import { PasswordInput } from "../password-input";
 import { Button } from "../ui/button";
 import FormError from "../form-error";
 import FormSuccess from "../form-success";
+import type { OAuthProvider } from "@/lib/oauth";
 import { login } from "@/actions/login";
 
-const LoginForm = () => {
+const LoginForm = ({ providers }: { providers?: OAuthProvider[] }) => {
   const searchParams = useSearchParams();
   const callbackUrl = searchParams.get("callbackUrl");
   const urlError =
     searchParams.get("error") === "OAuthAccountNotLinked"
-      ? "Email already in use with a different provider!"
+      ? "This email already has an account. Sign in the way you did the first time."
       : "";
+
+  const notice = {
+    password: "Password changed. Please sign in again.",
+    "password-email": "Password changed. Please sign in again. To use the new email, open the link we sent there.",
+  }[searchParams.get("notice") ?? ""];
 
   const [showTwoFactor, setShowTwoFactor] = useState(false);
 
   const [error, setError] = useState<string>("");
-  const [success, setSuccess] = useState<string>("");
+  const [success, setSuccess] = useState<string>(notice ?? "");
 
   const [isPending, startTransition] = useTransition();
 
   const isClient = useIsClient();
 
-  const form = useForm<z.infer<typeof LoginSchema>>({
+  const form = useForm<z.input<typeof LoginSchema>, unknown, z.output<typeof LoginSchema>>({
     resolver: zodResolver(LoginSchema),
     defaultValues: {
       email: "",
@@ -53,29 +59,19 @@ const LoginForm = () => {
   });
 
   const onSubmit = (values: z.infer<typeof LoginSchema>) => {
-    startTransition(() => {
+    setError("");
+    setSuccess("");
+    startTransition(async () => {
       try {
-        login(values, callbackUrl).then((data) => {
-          if (data?.error) {
-            form.reset();
-            setError(data.error);
-          }
-
-          if (data?.success) {
-            form.reset();
-            setSuccess(data.success);
-          }
-
-          if (data?.twoFactor) {
-            setShowTwoFactor(true);
-          }
-        });
+        const data = await login(values, callbackUrl);
+        setError(data?.error ?? "");
+        setSuccess(data?.success ?? "");
+        // The email and password stay in the form: the code is checked together with them.
+        setShowTwoFactor(!!data?.twoFactor);
+        form.setValue("code", "");
       } catch (err) {
-        setError(`Something went wrong! Error:${err}`);
-      } finally {
-        setShowTwoFactor(false);
-        setSuccess("");
-        setError("");
+        unstable_rethrow(err); // the redirect after a sign-in
+        setError("Something went wrong. Please try again.");
       }
     });
   };
@@ -87,7 +83,7 @@ const LoginForm = () => {
       headerLabel="Welcome back!"
       backButtonLabel="Don't have an account?"
       backButtonHref="/auth/register"
-      showSocial
+      providers={providers}
     >
       <Form {...form}>
         <form
@@ -105,8 +101,11 @@ const LoginForm = () => {
                     <FormControl>
                       <Input
                         {...field}
+                        value={field.value as string}
                         disabled={isPending}
                         placeholder="123456"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
                         type="text"
                       />
                     </FormControl>
@@ -165,7 +164,7 @@ const LoginForm = () => {
               </>
             )}
           </div>
-          {error && <FormError message={error || urlError} />}
+          <FormError message={error || urlError} />
           {success && <FormSuccess message={success} />}
           <Button
             type="submit"

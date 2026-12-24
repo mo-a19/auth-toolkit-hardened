@@ -1,13 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
-export function useIsClient() {
-  const [isClient, setIsClient] = useState<boolean>(false);
+const never = () => () => {};
 
-  useEffect(() => {
-    setIsClient(true);
-  }, []);
-
-  return isClient;
-}
+/** False on the server and during the first render, then true. */
+export const useIsClient = () => useSyncExternalStore(never, () => true, () => false);

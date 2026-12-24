@@ -1,5 +1,7 @@
 import { SessionProvider } from "next-auth/react";
 
+import { redirect } from "next/navigation";
+
 import { auth } from "@/auth";
 import Navbar from "./_components/navbar";
 
@@ -13,6 +15,7 @@ export default async function ProtectedLayout({
   children: React.ReactNode;
 }) {
   const session = await auth();
+  if (!session) redirect("/auth/login"); // a second check, besides proxy.ts
 
   return (
     <SessionProvider session={session}>

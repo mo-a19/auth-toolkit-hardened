@@ -1,54 +1,44 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState, useTransition } from "react";
 import { useSearchParams } from "next/navigation";
 
 import { newVerification } from "@/actions/new-verification";
 import CardWrapper from "@/components/auth/card-wrapper";
 import FormError from "@/components/form-error";
 import FormSuccess from "@/components/form-success";
-import Spinner from "../spinner";
+import { Button } from "@/components/ui/button";
 
+// A button, because mail programs open links by themselves to check them. Opening alone must not
+// use up the link or confirm an address.
 const NewVerificationForm = () => {
-  const [error, setError] = useState<string | undefined>();
-  const [success, setSuccess] = useState<string | undefined>();
+  const token = useSearchParams().get("token");
+  const [answer, setAnswer] = useState<{ error?: string; success?: string }>({});
+  const [isPending, startTransition] = useTransition();
 
-  const searchParams = useSearchParams();
-
-  const token = searchParams.get("token");
-
-  const onSubmit = useCallback(() => {
-    if (success || error) return;
-
-    if (!token) {
-      setError("Missing token!");
-      return;
-    }
-
-    newVerification(token)
-      .then((data) => {
-        setSuccess(data.success);
-        setError(data.error);
-      })
-      .catch(() => {
-        setError("Something went wrong!");
-      });
-  }, [token, success, error]);
-
-  useEffect(() => {
-    onSubmit();
-  }, [onSubmit]);
+  const confirm = () =>
+    startTransition(async () => {
+      try {
+        setAnswer(await newVerification(token));
+      } catch {
+        setAnswer({ error: "Something went wrong. Please try again." });
+      }
+    });
 
   return (
     <CardWrapper
-      headerLabel="Confirming your verification"
+      headerLabel="Confirm your email"
       backButtonLabel="Back to login"
       backButtonHref="/auth/login"
     >
-      <div className="flex items-center w-full justify-center">
-        {!success && !error && <Spinner />}
-        {!success && <FormError message={error} />}
-        {success && <FormSuccess message={success} />}
+      <div className="space-y-4">
+        <FormError message={token ? answer.error : "This link is not complete."} />
+        <FormSuccess message={answer.success} />
+        {token && !answer.success && (
+          <Button className="w-full hover:bg-sky-400" disabled={isPending} onClick={confirm}>
+            Confirm my email
+          </Button>
+        )}
       </div>
     </CardWrapper>
   );

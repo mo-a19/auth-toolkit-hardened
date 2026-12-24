@@ -6,11 +6,11 @@ const mono = Mono({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: {
-    template: "%s | Auth V5 Toolkit",
-    default: "Auth V5 Toolkit",
+    template: "%s | Auth Toolkit",
+    default: "Auth Toolkit",
   },
   description:
-    "A toolkit for building advanced custom authentication into your next.js app",
+    "Sign-in, two-step codes and roles for Next.js",
 };
 
 export default function RootLayout({

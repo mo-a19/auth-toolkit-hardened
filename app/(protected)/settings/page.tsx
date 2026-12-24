@@ -4,6 +4,7 @@ import * as z from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTransition, useState } from "react";
+import { unstable_rethrow } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { RiUserSettingsLine } from "react-icons/ri";
 
@@ -25,14 +26,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/password-input";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { UserRole } from "@prisma/client";
 import { Switch } from "@/components/ui/switch";
 import FormError from "@/components/form-error";
 import FormSuccess from "@/components/form-success";
@@ -49,39 +42,35 @@ export default function SettingsPage() {
 
   const isClient = useIsClient();
 
-  const form = useForm<z.infer<typeof SettingsSchema>>({
+  const form = useForm<z.input<typeof SettingsSchema>, unknown, z.output<typeof SettingsSchema>>({
     resolver: zodResolver(SettingsSchema),
     defaultValues: {
-      password: undefined,
-      newPassword: undefined,
-      newPasswordConfirmation: undefined,
+      password: "",
+      newPassword: "",
+      newPasswordConfirmation: "",
       name: user?.name || undefined,
       email: user?.email || undefined,
-      role: user?.role || undefined,
-      isTwoFactorEnabled: user?.isTwoFactorEnabled || undefined,
+      isTwoFactorEnabled: user?.isTwoFactorEnabled ?? false,
     },
   });
 
-  const onSubmit = async (values: z.infer<typeof SettingsSchema>) => {
-    try {
-      startTransition(async () => {
+  const onSubmit = (values: z.infer<typeof SettingsSchema>) => {
+    setError(undefined);
+    setSuccess(undefined);
+    startTransition(async () => {
+      try {
         const data = await settings(values);
-
-        if (data.error) {
-          setError(data.error);
-        }
-
+        setError(data.error);
+        setSuccess(data.success);
         if (data.success) {
+          form.resetField("password");
           await update();
-          setSuccess(data.success);
         }
-      });
-    } catch (error) {
-      setError("Something went wrong!");
-    } finally {
-      setError("");
-      setSuccess("");
-    }
+      } catch (error) {
+        unstable_rethrow(error); // the redirect after a new password
+        setError("Something went wrong. Please try again.");
+      }
+    });
   };
 
   if (!isClient) return <Spinner />;
@@ -91,7 +80,7 @@ export default function SettingsPage() {
       <CardHeader className="flex-row items-center justify-center font-semibold gap-x-3">
         <RiUserSettingsLine className="text-sky-400 text-3xl" />
 
-        <p className="text-2xl">Settings Page Example</p>
+        <p className="text-2xl">Settings</p>
       </CardHeader>
       <CardContent>
         <Form {...form}>
@@ -130,6 +119,7 @@ export default function SettingsPage() {
                         <FormControl>
                           <Input
                             {...field}
+                            value={field.value as string}
                             placeholder="your.email@example.com"
                             type="email"
                             disabled={isPending}
@@ -145,16 +135,19 @@ export default function SettingsPage() {
                     name="password"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Password</FormLabel>
+                        <FormLabel>Current Password</FormLabel>
                         <FormControl>
                           <PasswordInput
                             {...field}
+                            value={field.value as string}
                             placeholder="******"
                             type="password"
                             disabled={isPending}
-                            value={field.value !== undefined ? field.value : ""}
                           />
                         </FormControl>
+                        <FormDescription>
+                          Needed to change your email, password or two factor setting.
+                        </FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -169,10 +162,10 @@ export default function SettingsPage() {
                         <FormControl>
                           <PasswordInput
                             {...field}
+                            value={field.value as string}
                             placeholder="******"
                             type="password"
                             disabled={isPending}
-                            value={field.value !== undefined ? field.value : ""}
                           />
                         </FormControl>
                         <FormMessage />
@@ -189,10 +182,10 @@ export default function SettingsPage() {
                         <FormControl>
                           <PasswordInput
                             {...field}
+                            value={field.value as string}
                             placeholder="******"
                             type="password"
                             disabled={isPending}
-                            value={field.value !== undefined ? field.value : ""}
                           />
                         </FormControl>
                         <FormMessage />
@@ -201,32 +194,6 @@ export default function SettingsPage() {
                   />
                 </>
               )}
-
-              <FormField
-                control={form.control}
-                name="role"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Role</FormLabel>
-                    <Select
-                      disabled={isPending}
-                      onValueChange={field.onChange}
-                      defaultValue={field.value}
-                    >
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select a role" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value={UserRole.ADMIN}>Admin</SelectItem>
-                        <SelectItem value={UserRole.USER}>User</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
 
               {user?.isOAuth === false && (
                 <FormField
@@ -237,12 +204,12 @@ export default function SettingsPage() {
                       <div className="space-y-0.5">
                         <FormLabel>Two Factor Authentication</FormLabel>
                         <FormDescription>
-                          Enable two factor authentication for your account.
+                          Ask for a code from your email at every sign-in.
                         </FormDescription>
                       </div>
                       <FormControl>
                         <Switch
-                          value={field.name}
+                          aria-label="Two Factor Authentication"
                           disabled={isPending}
                           checked={field.value}
                           onCheckedChange={field.onChange}
