@@ -1,32 +1,25 @@
 "use server";
 
-import * as z from "zod";
-
-import { ResetSchema } from "@/schemas";
 import { getUserByEmail } from "@/data/user";
+import { mayEmail } from "@/lib/attempts";
 import { sendPasswordResetEmail } from "@/lib/mail";
-import { generatePasswordResetToken } from "@/lib/tokens";
+import { createPasswordResetToken } from "@/lib/tokens";
+import { ResetSchema } from "@/schemas";
 
-export const reset = async (values: z.infer<typeof ResetSchema>) => {
-  const validatedFields = ResetSchema.safeParse(values);
+export async function reset(values: unknown): Promise<{ error?: string; success?: string }> {
+  const fields = ResetSchema.safeParse(values);
+  if (!fields.success) return { error: "Please enter a valid email." };
+  const { email } = fields.data;
 
-  if (!validatedFields.success) {
-    return { error: "Invalid emaiL!" };
+  if (!(await mayEmail(email))) return { error: "Too many emails were sent to this address. Try again in an hour." };
+  const user = await getUserByEmail(email);
+  // Accounts from Google or GitHub have no password to reset.
+  if (user?.password) {
+    try {
+      await sendPasswordResetEmail(email, await createPasswordResetToken(user.id));
+    } catch (error) {
+      console.error(error);
+    }
   }
-
-  const { email } = validatedFields.data;
-
-  const existingUser = await getUserByEmail(email);
-
-  if (!existingUser) {
-    return { error: "User email not found!" };
-  }
-
-  const passwordResetToken = await generatePasswordResetToken(email);
-  await sendPasswordResetEmail(
-    passwordResetToken.email,
-    passwordResetToken.token
-  );
-
-  return { success: "Reset password email sent!" };
-};
+  return { success: "If this address has an account, a link is on its way." };
+}

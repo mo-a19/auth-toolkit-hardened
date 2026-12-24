@@ -1,82 +1,68 @@
 "use server";
 
-import * as z from "zod";
 import bcrypt from "bcryptjs";
 
-import { update } from "@/auth";
-import { db } from "@/lib/db";
-import { SettingsSchema } from "@/schemas";
+import { signOut } from "@/auth";
 import { getUserByEmail, getUserById } from "@/data/user";
+import { mayEmail, takeAttempt } from "@/lib/attempts";
 import { currentUser } from "@/lib/auth";
-import { generateVerificationToken } from "@/lib/tokens";
+import { db } from "@/lib/db";
 import { sendVerificationEmail } from "@/lib/mail";
+import { createVerificationToken } from "@/lib/tokens";
+import { SettingsSchema } from "@/schemas";
 
-export const settings = async (values: z.infer<typeof SettingsSchema>) => {
-  const user = await currentUser();
+type Answer = { error?: string; success?: string };
 
-  if (!user) {
-    return { error: "Unauthorized" };
+export async function settings(input: unknown): Promise<Answer> {
+  const session = await currentUser();
+  const user = session && (await getUserById(session.id));
+  if (!user) return { error: "Please sign in again." };
+
+  // Only the fields of this schema are used. The role is not one of them.
+  const fields = SettingsSchema.safeParse(input);
+  if (!fields.success) return { error: fields.error.issues[0].message };
+  const { name, email, password, newPassword, isTwoFactorEnabled } = fields.data;
+
+  const changesEmail = !!user.password && !!email && email !== user.email;
+  const changesTwoFactor = !!user.password && isTwoFactorEnabled !== undefined && isTwoFactorEnabled !== user.isTwoFactorEnabled;
+  const changesPassword = !!user.password && !!newPassword;
+
+  if (changesEmail || changesTwoFactor || changesPassword) {
+    if (!password) return { error: "Enter your current password to change your email, password or two-step sign-in." };
+    if (!(await takeAttempt(`settings:${user.id}`, 10, 15))) return { error: "Too many attempts. Try again in 15 minutes." };
+    if (!(await bcrypt.compare(password, user.password!))) return { error: "The current password is wrong." };
   }
 
-  const dbUser = await getUserById(user.id);
-
-  if (!dbUser) {
-    return { error: "Unauthorized" };
+  if (changesPassword) {
+    // Links requested earlier, perhaps by somebody else, stop working.
+    await db.passwordResetToken.deleteMany({ where: { userId: user.id } });
+    await db.verificationToken.deleteMany({ where: { userId: user.id } });
   }
 
-  if (user.isOAuth) {
-    values.email = undefined;
-    values.password = undefined;
-    values.newPassword = undefined;
-    values.isTwoFactorEnabled = undefined;
-  }
-
-  if (values.email && values.email !== user.email) {
-    const existingUser = await getUserByEmail(values.email);
-
-    if (existingUser && existingUser.id !== user.id) {
-      return { error: "Email already in use!" };
+  if (changesEmail) {
+    if (!(await mayEmail(email))) return { error: "Too many emails were sent to this address. Try again in an hour." };
+    if (await getUserByEmail(email)) return { error: "Another account already uses this address." };
+    try {
+      await sendVerificationEmail(email, await createVerificationToken(user.id, email));
+    } catch (error) {
+      console.error(error);
+      return { error: "We could not send the email. Nothing was changed." };
     }
-
-    const verificationToken = await generateVerificationToken(values.email);
-    await sendVerificationEmail(
-      verificationToken.email,
-      verificationToken.token
-    );
-
-    return { success: "Verification email sent!" };
   }
 
-  if (values.password && values.newPassword && dbUser.password) {
-    const passwordsMatch = await bcrypt.compare(
-      values.password,
-      dbUser.password
-    );
-
-    if (!passwordsMatch) {
-      return { error: "Incorrect password!" };
-    }
-
-    const hashedPassword = await bcrypt.hash(values.newPassword, 10);
-    values.password = hashedPassword;
-    values.newPassword = undefined;
-  }
-
-  const updatedUser = await db.user.update({
-    where: { id: dbUser.id },
+  await db.user.update({
+    where: { id: user.id },
     data: {
-      ...values,
+      name,
+      ...(changesTwoFactor ? { isTwoFactorEnabled } : {}),
+      ...(changesPassword ? { password: await bcrypt.hash(newPassword, 10), sessionVersion: { increment: 1 } } : {}),
     },
   });
 
-  update({
-    user: {
-      name: updatedUser.name,
-      email: updatedUser.email,
-      isTwoFactorEnabled: updatedUser.isTwoFactorEnabled,
-      role: updatedUser.role,
-    },
-  });
-
-  return { success: "Settings Updated!" };
-};
+  const emailNote = changesEmail ? ` Open the link we sent to ${email} to use the new address.` : "";
+  if (changesPassword) {
+    // Leaves this function with a redirect; the sign-in page shows what happened.
+    await signOut({ redirectTo: `/auth/login?notice=${changesEmail ? "password-email" : "password"}` });
+  }
+  return { success: `Saved.${emailNote}` };
+}

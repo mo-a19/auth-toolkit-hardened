@@ -4,8 +4,7 @@ generator client {
 
 datasource db {
   provider  = "postgresql"
-  url  	    = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+  url      = env("DATABASE_URL")
 }
 
 enum UserRole {
@@ -23,7 +22,11 @@ model User {
   role          UserRole @default(USER)
   accounts      Account[]
   isTwoFactorEnabled Boolean @default(false)
-  twoFactorConfirmation TwoFactorConfirmation?
+  // Raised when the password changes: sessions made before that stop working.
+  sessionVersion     Int     @default(0)
+  verificationTokens VerificationToken[]
+  passwordResetTokens PasswordResetToken[]
+  twoFactorToken     TwoFactorToken?
 }
 
 model Account {
@@ -45,38 +48,42 @@ model Account {
   @@unique([provider, providerAccountId])
 }
 
+// Links and codes are stored as hashes, so a copy of the database cannot be used to sign in.
 model VerificationToken {
-  id String @id @default(cuid())
-  email String
-  token String @unique
+  id      String   @id @default(cuid())
+  userId  String
+  // The address this link confirms: the account's own, or the new one it wants to change to.
+  email   String
+  // For a new account: the password of the registration that sent this link. If a stranger
+  // registered your address first, your own link still sets your own password.
+  password String?
+  token   String   @unique
   expires DateTime
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([email, token])
+  @@index([userId])
 }
 
 model PasswordResetToken {
-  id String @id @default(cuid())
-  email String
-  token String @unique
+  id      String   @id @default(cuid())
+  userId  String
+  token   String   @unique
   expires DateTime
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([email, token])
+  @@index([userId])
 }
 
 model TwoFactorToken {
-  id String @id @default(cuid())
-  email String
-  token String @unique
+  userId  String   @id
+  token   String
   expires DateTime
-
-  @@unique([email, token])
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
-model TwoFactorConfirmation {
-  id String @id @default(cuid())
-
-  userId String
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([userId])
+// Counts sign-in attempts and emails per address, shared by all server processes.
+model Attempt {
+  key     String   @id
+  count   Int
+  resetAt DateTime
 }

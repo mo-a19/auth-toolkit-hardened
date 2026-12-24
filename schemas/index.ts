@@ -1,111 +1,46 @@
 import * as z from "zod";
-import { UserRole } from "@prisma/client";
 
-interface UserData {
-  password?: string;
-  newPassword?: string;
-  newPasswordConfirmation?: string;
-}
+const email = z.string().trim().toLowerCase().pipe(z.email("Please enter a valid email address.").max(254));
+// bcrypt ignores everything after 72 bytes, so longer passwords are refused.
+const newPassword = z
+  .string()
+  .min(8, "The password needs at least 8 characters.")
+  .refine((value) => new TextEncoder().encode(value).length <= 72, "The password is too long.");
+const name = z.string().trim().min(1, "Please enter your name.").max(100);
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema.optional());
 
-const passwordRequired = (
-  data: UserData,
-  passwordField: keyof UserData,
-  newPasswordField: keyof UserData,
-  newPasswordConfirmationField: keyof UserData = "newPasswordConfirmation"
-) => {
-  const newPasswordEntered = data[newPasswordField] !== undefined;
-  const confirmationEntered = data[newPasswordConfirmationField] !== undefined;
-
-  if (newPasswordEntered && !confirmationEntered) {
-    return false;
-  }
-
-  return !(
-    (data[passwordField] && !data[newPasswordField]) ||
-    (data[newPasswordField] && !data[passwordField])
-  );
+const samePassword = {
+  message: "The passwords are not the same.",
+  path: ["passwordConfirmation"],
 };
 
 export const SettingsSchema = z
   .object({
-    name: z.optional(z.string()),
-    isTwoFactorEnabled: z.optional(z.boolean()),
-    role: z.enum([UserRole.ADMIN, UserRole.USER]),
-    email: z.optional(z.string().email()),
-    password: z.optional(z.string().min(1)),
-    newPassword: z.optional(
-      z.string().min(6, {
-        message:
-          "Please enter a new password with at least 6 characters, required",
-      })
-    ),
-    newPasswordConfirmation: z.optional(
-      z.string().min(6, {
-        message:
-          "Please confirm your password with at least 6 characters, required",
-      })
-    ),
-  })
-  .refine((data) => passwordRequired(data, "password", "newPassword"), {
-    message:
-      "Please enter a new password with at least 6 characters, required!",
-    path: ["newPassword"],
-  })
-  .refine((data) => passwordRequired(data, "newPassword", "password"), {
-    message: "Please enter your valid password, required!",
-    path: ["password"],
+    name,
+    email: optional(email),
+    isTwoFactorEnabled: z.boolean().optional(),
+    password: optional(z.string().max(200)),
+    newPassword: optional(newPassword),
+    newPasswordConfirmation: optional(z.string()),
   })
   .refine((data) => data.newPassword === data.newPasswordConfirmation, {
-    message: "Passwords do not match.",
+    message: samePassword.message,
     path: ["newPasswordConfirmation"],
   });
 
 export const NewPasswordSchema = z
-  .object({
-    password: z.string().min(6, {
-      message: "Please enter your password, required",
-    }),
-    passwordConfirmation: z.string().min(6, {
-      message: "Please confirm your password, required.",
-    }),
-  })
-  .refine((data) => data.password === data.passwordConfirmation, {
-    message: "Passwords do not match.",
-    path: ["passwordConfirmation"],
-  });
+  .object({ password: newPassword, passwordConfirmation: z.string() })
+  .refine((data) => data.password === data.passwordConfirmation, samePassword);
 
-export const ResetSchema = z.object({
-  email: z.string().email({
-    message: "Please enter a valid email address, required.",
-  }),
-});
+export const ResetSchema = z.object({ email });
 
 export const LoginSchema = z.object({
-  email: z.string().email({
-    message: "Please enter a valid email address. Email is required.",
-  }),
-  password: z.string().min(1, {
-    message: "Please enter your password. Password is required.",
-  }),
-  code: z.optional(z.string()),
+  email,
+  password: z.string().min(1, "Please enter your password.").max(200),
+  code: optional(z.string().trim().max(10)),
 });
 
 export const RegisterSchema = z
-  .object({
-    name: z.string().min(1, {
-      message: "Please enter your name, required.",
-    }),
-    email: z.string().email({
-      message: "Please enter a valid email address, required.",
-    }),
-    password: z.string().min(6, {
-      message: "Please enter a password with at least 6 characters, required",
-    }),
-    passwordConfirmation: z.string().min(6, {
-      message: "Please confirm your password, required.",
-    }),
-  })
-  .refine((data) => data.password === data.passwordConfirmation, {
-    message: "Passwords do not match.",
-    path: ["passwordConfirmation"],
-  });
+  .object({ name, email, password: newPassword, passwordConfirmation: z.string() })
+  .refine((data) => data.password === data.passwordConfirmation, samePassword);

@@ -1,57 +1,39 @@
 "use server";
 
-import * as z from "zod";
 import bcrypt from "bcryptjs";
 
-import { NewPasswordSchema } from "@/schemas";
-import { getPasswordResetTokenByToken } from "@/data/password-reset-token";
-import { getUserByEmail } from "@/data/user";
+import { clearAttempts } from "@/lib/attempts";
 import { db } from "@/lib/db";
+import { hashToken } from "@/lib/tokens";
+import { NewPasswordSchema } from "@/schemas";
 
-export const newPassword = async (
-  values: z.infer<typeof NewPasswordSchema>,
-  token?: string | null
-) => {
-  if (!token) {
-    return { error: "Missing token!" };
-  }
+export async function newPassword(values: unknown, token?: string | null): Promise<{ error?: string; success?: string }> {
+  const fields = NewPasswordSchema.safeParse(values);
+  if (!fields.success) return { error: "Please check the fields." };
+  if (typeof token !== "string") return { error: "This link is not complete." };
+  const password = await bcrypt.hash(fields.data.password, 10);
 
-  const validatedFields = NewPasswordSchema.safeParse(values);
-
-  if (!validatedFields.success) {
-    return { error: "Invalid fields!" };
-  }
-
-  const { password } = validatedFields.data;
-
-  const existingToken = await getPasswordResetTokenByToken(token);
-
-  if (!existingToken) {
-    return { error: "Invalid token!" };
-  }
-
-  const hasExpired = new Date(existingToken.expires) < new Date();
-
-  if (hasExpired) {
-    return { error: "Token has expired!" };
-  }
-
-  const existingUser = await getUserByEmail(existingToken.email);
-
-  if (!existingUser) {
-    return { error: "User email does not exist!" };
-  }
-
-  const hashedPassword = await bcrypt.hash(password, 10);
-
-  await db.user.update({
-    where: { id: existingUser.id },
-    data: { password: hashedPassword },
+  const email = await db.$transaction(async (tx) => {
+    const found = await tx.passwordResetToken.findUnique({ where: { token: hashToken(token) }, include: { user: true } });
+    if (!found || found.expires < new Date()) return null;
+    // Only one of two parallel requests deletes the row and may continue.
+    const { count } = await tx.passwordResetToken.deleteMany({ where: { id: found.id } });
+    if (count !== 1) return null;
+    // Older links must not undo the new password or move the account to another address.
+    await tx.passwordResetToken.deleteMany({ where: { userId: found.userId } });
+    await tx.verificationToken.deleteMany({ where: { userId: found.userId } });
+    await tx.user.update({
+      where: { id: found.userId },
+      data: {
+        password,
+        sessionVersion: { increment: 1 },
+        // The link came by email, so the address is confirmed too.
+        emailVerified: found.user.emailVerified ?? new Date(),
+      },
+    });
+    return found.user.email;
   });
-
-  await db.passwordResetToken.delete({
-    where: { id: existingToken.id },
-  });
-
-  return { success: "Password updated!" };
-};
+  if (!email) return { error: "This link was already used or is too old. Ask for a new one." };
+  await clearAttempts(`login:${email}`);
+  return { success: "Password changed. You can sign in now." };
+}

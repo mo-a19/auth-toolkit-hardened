@@ -1,40 +1,47 @@
 "use server";
 
-import * as z from "zod";
 import bcrypt from "bcryptjs";
+import { Prisma } from "@prisma/client";
 
-import { RegisterSchema } from "@/schemas";
-import { db } from "@/lib/db";
 import { getUserByEmail } from "@/data/user";
-import { generateVerificationToken } from "@/lib/tokens";
-import { sendVerificationEmail } from "@/lib/mail";
+import { mayEmail } from "@/lib/attempts";
+import { db } from "@/lib/db";
+import { sendAccountExistsEmail, sendVerificationEmail } from "@/lib/mail";
+import { createVerificationToken } from "@/lib/tokens";
+import { RegisterSchema } from "@/schemas";
 
-export const register = async (values: z.infer<typeof RegisterSchema>) => {
-  const validatedFields = RegisterSchema.safeParse(values);
+// The same answer for new and known addresses, so nobody can test who has an account.
+const DONE = { success: "Almost done: open the link we sent to your email." };
 
-  if (!validatedFields.success) {
-    return { error: "Invalid fields." };
+export async function register(values: unknown): Promise<{ error?: string; success?: string }> {
+  const fields = RegisterSchema.safeParse(values);
+  if (!fields.success) return { error: "Please check the fields." };
+  const { name, email, password } = fields.data;
+
+  if (!(await mayEmail(email))) return { error: "Too many emails were sent to this address. Try again in an hour." };
+  const hash = await bcrypt.hash(password, 10);
+
+  let user = await getUserByEmail(email);
+  if (!user) {
+    try {
+      user = await db.user.create({ data: { name, email, password: hash } });
+    } catch (error) {
+      // The same form was sent twice at the same moment.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return DONE;
+      throw error;
+    }
   }
 
-  const { name, password, email } = validatedFields.data;
-  const hashedPassword = await bcrypt.hash(password, 10);
-
-  const existingUser = await getUserByEmail(email);
-
-  if (existingUser) {
-    return { error: "User email already exists." };
+  if (!user.emailVerified) {
+    await db.user.updateMany({ where: { id: user.id, emailVerified: null }, data: { name, password: hash } });
   }
 
-  await db.user.create({
-    data: {
-      name,
-      email,
-      password: hashedPassword,
-    },
-  });
-
-  const verificationToken = await generateVerificationToken(email);
-  await sendVerificationEmail(verificationToken.email, verificationToken.token);
-
-  return { success: "Successfully registered. Verify your email!" };
-};
+  try {
+    if (user.emailVerified) await sendAccountExistsEmail(email);
+    else await sendVerificationEmail(email, await createVerificationToken(user.id, email, hash));
+  } catch (error) {
+    console.error(error);
+    return { error: "We could not send the email. Please try again later." };
+  }
+  return DONE;
+}

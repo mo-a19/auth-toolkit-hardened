@@ -1,80 +1,45 @@
-import crypto from "crypto";
-import { v4 as uuidv4 } from "uuid";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 
 import { db } from "@/lib/db";
-import { getVerificationTokenByEmail } from "@/data/verification-token";
-import { getPasswordResetTokenByEmail } from "@/data/password-reset-token";
-import { getTwoFactorTokenByEmail } from "@/data/two-factor-token";
 
-export const generateTwoFactorToken = async (email: string) => {
-  const token = crypto.randomInt(100_000, 1_000_000).toString();
-  const expires = new Date(new Date().getTime() + 5 * 60 * 1000);
+const HOUR = 3600_000;
 
-  const existingToken = await getTwoFactorTokenByEmail(email);
+export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+const newToken = () => randomBytes(32).toString("base64url");
 
-  if (existingToken) {
-    await db.twoFactorToken.delete({
-      where: {
-        id: existingToken.id,
-      },
-    });
-  }
-
-  const twoFactorToken = await db.twoFactorToken.create({
-    data: {
-      email,
-      token,
-      expires,
-    },
+/** With `password`: confirms a new account. Without: changes the email of an account. */
+export async function createVerificationToken(userId: string, email: string, password: string | null = null) {
+  const token = newToken();
+  // Only the newest wish to change the email counts.
+  if (!password) await db.verificationToken.deleteMany({ where: { userId, password: null } });
+  await db.verificationToken.create({
+    data: { userId, email, password, token: hashToken(token), expires: new Date(Date.now() + HOUR) },
   });
+  return token;
+}
 
-  return twoFactorToken;
-};
+export async function createPasswordResetToken(userId: string) {
+  const token = newToken();
+  await db.$transaction([
+    db.passwordResetToken.deleteMany({ where: { userId } }),
+    db.passwordResetToken.create({
+      data: { userId, token: hashToken(token), expires: new Date(Date.now() + HOUR) },
+    }),
+  ]);
+  return token;
+}
 
-export const generatePasswordResetToken = async (email: string) => {
-  const token = uuidv4();
-  const expires = new Date(new Date().getTime() + 3600 * 1000);
+export async function createTwoFactorCode(userId: string) {
+  const code = randomInt(100_000, 1_000_000).toString();
+  const data = { token: hashToken(userId + code), expires: new Date(Date.now() + 5 * 60_000) };
+  await db.twoFactorToken.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+  return code;
+}
 
-  const existingToken = await getPasswordResetTokenByEmail(email);
-
-  if (existingToken) {
-    await db.passwordResetToken.delete({
-      where: { id: existingToken.id },
-    });
-  }
-
-  const passwordResetToken = await db.passwordResetToken.create({
-    data: {
-      email,
-      token,
-      expires,
-    },
+/** True once for a correct code; the code is gone afterwards. */
+export async function spendTwoFactorCode(userId: string, code: string) {
+  const { count } = await db.twoFactorToken.deleteMany({
+    where: { userId, token: hashToken(userId + code), expires: { gt: new Date() } },
   });
-
-  return passwordResetToken;
-};
-
-export const generateVerificationToken = async (email: string) => {
-  const token = uuidv4();
-  const expires = new Date(new Date().getTime() + 3600 * 1000);
-
-  const existingToken = await getVerificationTokenByEmail(email);
-
-  if (existingToken) {
-    await db.verificationToken.delete({
-      where: {
-        id: existingToken.id,
-      },
-    });
-  }
-
-  const verficationToken = await db.verificationToken.create({
-    data: {
-      email,
-      token,
-      expires,
-    },
-  });
-
-  return verficationToken;
-};
+  return count === 1;
+}

@@ -1,20 +1,24 @@
-import NextAuth, { User as NextAuthUser } from "next-auth";
-import { UserRole } from "@prisma/client";
+import type { UserRole } from "@prisma/client";
+import type { DefaultSession } from "next-auth";
+import "next-auth/jwt";
 
-interface User extends NextAuthUser {
+interface UserFields {
+  id: string;
   role: UserRole;
   isTwoFactorEnabled: boolean;
   isOAuth: boolean;
 }
 
-declare module "next-auth" {
-  interface JWT {
-    role: UserRole;
-    isTwoFactorEnabled: boolean;
-    isOAuth: boolean;
-  }
+export type User = UserFields & NonNullable<DefaultSession["user"]>;
 
+declare module "next-auth" {
   interface Session {
-    user: User & Session["user"];
+    user: User;
+  }
+}
+
+declare module "next-auth/jwt" {
+  interface JWT extends Omit<UserFields, "id"> {
+    sessionVersion: number;
   }
 }
